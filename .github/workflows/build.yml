@@ -64,7 +64,7 @@ jobs:
           docker logs idrive-test 2>&1 | grep -q "No IDrive account configured yet"
           docker exec idrive-test test -d /opt/IDriveForLinux/idriveIt/.config/idrive
           docker exec idrive-test test ! -e /etc/machine-id
-          docker exec idrive-test bash -c "pgrep -f -- 'idrive --cron' >/dev/null || ! /usr/local/bin/idrive-has-account"   # healthcheck passes
+          docker exec idrive-test bash -c "pgrep -f -- '[i]drive --cron' >/dev/null || ! /usr/local/bin/idrive-has-account"   # healthcheck passes
           docker stop -t 10 idrive-test
           docker logs idrive-test 2>&1 | grep -q "Stopping IDrive services"
 
@@ -91,6 +91,13 @@ jobs:
           sudo test ! -e "$V/user_profile"
           sudo ls "$V" | grep -q '^user_profile.pre-3.18-'
           sudo ls "$V" | grep -q '^settings-before-3.18-.*\.tar\.gz$'
+          # The scheduler must start and stay up: same process 30 s apart
+          sleep 25
+          docker exec idrive-up ps -eo pid,etime,args
+          C1=$(docker exec idrive-up pgrep -o -f -- 'idrive --cron') || { echo "scheduler is not running"; docker logs idrive-up; exit 1; }
+          sleep 30
+          C2=$(docker exec idrive-up pgrep -o -f -- 'idrive --cron') || { echo "scheduler stopped"; docker logs idrive-up; exit 1; }
+          test "$C1" = "$C2"
           docker stop -t 10 idrive-up
           docker start idrive-up >/dev/null; sleep 10
           docker logs --since 15s idrive-up > second-start.log 2>&1; cat second-start.log

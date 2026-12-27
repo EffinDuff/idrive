@@ -65,7 +65,8 @@ WORKDIR ${IDRIVE_HOME}/bin
 VOLUME ["/opt/IDriveForLinux/idriveIt"]
 
 # Healthy if the IDrive scheduler is running, or if no account has been set up yet
+# ([i]drive keeps pgrep from matching this command's own bash process)
 HEALTHCHECK --interval=5m --timeout=10s --start-period=2m \
-    CMD ["bash", "-c", "pgrep -f -- 'idrive --cron' >/dev/null || ! /usr/local/bin/idrive-has-account"]
+    CMD ["bash", "-c", "pgrep -f -- '[i]drive --cron' >/dev/null || ! /usr/local/bin/idrive-has-account"]
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
