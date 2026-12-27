@@ -18,8 +18,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # BUILD_DATE busts the layer cache so scheduled CI builds always re-download.
 # The download is retried; installer output is printed if it fails.
 # The build fails if the installed IDrive is older than MIN_IDRIVE_VERSION.
+# IDrive 3.18 keeps its account data in ~/.config/idrive: /root/.config becomes a link to the
+# config volume, and the image has no machine ID (3.18 would tie its settings to one container).
 ARG IDRIVE_URL=https://www.idrivedownloads.com/downloads/linux/linux-bin/idriveforlinux.bin
-ARG MIN_IDRIVE_VERSION=3.16
+ARG MIN_IDRIVE_VERSION=3.18
 ARG BUILD_DATE=unset
 RUN set -e; \
     echo "build ${BUILD_DATE}"; \
@@ -41,13 +43,21 @@ RUN set -e; \
         exit 1; \
     fi; \
     echo "${v}" > /opt/idrive-version; \
-    cp -a ${IDRIVE_HOME}/idriveIt /opt/idriveIt.defaults
+    cp -a ${IDRIVE_HOME}/idriveIt /opt/idriveIt.defaults; \
+    if [ -d /root/.config ] && [ ! -L /root/.config ]; then \
+        mkdir -p /opt/idriveIt.defaults/.config; \
+        cp -a /root/.config/. /opt/idriveIt.defaults/.config/; \
+        rm -rf /root/.config; \
+    fi; \
+    ln -s ${IDRIVE_HOME}/idriveIt/.config /root/.config; \
+    rm -f /etc/idrivecron /etc/idrivecrontab.json /etc/machine-id /var/lib/dbus/machine-id
 
 LABEL org.opencontainers.image.source="https://github.com/EffinDuff/idrive" \
       net.unraid.docker.icon="https://raw.githubusercontent.com/EffinDuff/idrive/main/unraid/icon.png"
 
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY idrive-has-account /usr/local/bin/idrive-has-account
+RUN chmod +x /entrypoint.sh /usr/local/bin/idrive-has-account
 
 WORKDIR ${IDRIVE_HOME}/bin
 
@@ -55,7 +65,8 @@ WORKDIR ${IDRIVE_HOME}/bin
 VOLUME ["/opt/IDriveForLinux/idriveIt"]
 
 # Healthy if the IDrive scheduler is running, or if no account has been set up yet
+# ([i]drive keeps pgrep from matching this command's own bash process)
 HEALTHCHECK --interval=5m --timeout=10s --start-period=2m \
-    CMD ["bash", "-c", "pgrep -f 'idrivecron --cron' >/dev/null || ! compgen -G '/opt/IDriveForLinux/idriveIt/user_profile/*/*' >/dev/null"]
+    CMD ["bash", "-c", "pgrep -f -- '[i]drive --cron' >/dev/null || ! /usr/local/bin/idrive-has-account"]
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]

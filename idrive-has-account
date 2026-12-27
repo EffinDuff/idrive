@@ -1,0 +1,8 @@
+#!/bin/bash
+# Exit 0 if an IDrive account folder exists on the config volume (IDrive 3.18 layout).
+for d in /opt/IDriveForLinux/idriveIt/.config/idrive/*/; do
+    [ -d "$d" ] || continue
+    [ "$(basename "$d")" = cache ] && continue
+    exit 0
+done
+exit 1

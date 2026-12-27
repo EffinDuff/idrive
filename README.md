@@ -2,7 +2,7 @@
 
 Runs the official [IDrive for Linux](https://www.idrive.com/online-backup-linux-scripts) package in a container so an Unraid server can back up its shares to IDrive.
 
-- Ubuntu 26.04 LTS base, newest IDrive package installed at build time
+- Ubuntu 26.04 LTS base, newest IDrive package (3.18 or later) installed at build time
 - Rebuilt automatically every Monday by GitHub Actions
 - All IDrive settings (account, backup set, scheduler, logs) live in one appdata folder, so they survive image updates and container rebuilds
 - IDrive's scheduler (and through it the dashboard) starts on boot and is restarted if it stops
@@ -104,7 +104,7 @@ What it does:
 - Finds the IDrive log written by that run and sends an Unraid notification: **Completed**, **FAILED** (Failed/Aborted/Canceled), or **UNKNOWN** (no log written)
 - Script output is kept in the User Scripts log (**Show Log**)
 
-The log folder is found automatically under `appdata/idrive/user_profile/`, so no account name needs to be hard-coded.
+The log folder is found automatically (`appdata/idrive/.config/idrive/<account>/…` on IDrive 3.18, `appdata/idrive/user_profile/…` on older images), so no account name needs to be hard-coded. If IDrive says the account must be configured again (for example `Version mismatch detected` after an IDrive update), the script sends **iDrive Backup FAILED - log in again**.
 
 ---
 
@@ -118,7 +118,21 @@ The log folder is found automatically under `appdata/idrive/user_profile/`, so n
 
 ---
 
-## 5. Migrating from the old layout
+## 5. Upgrading to IDrive 3.18
+
+IDrive 3.18 keeps its account data in `~/.config/idrive` instead of `idriveIt/user_profile`. The image links `/root/.config` to `.config` on the config volume, so it stays in `/mnt/user/appdata/idrive`. No change to the container settings is needed.
+
+On the first start with 3.18 the container:
+
+1. saves the old settings in `appdata/idrive/settings-before-3.18-<date>.tar.gz` (logs left out),
+2. moves `user_profile/root/<account>` to `.config/idrive/<account>` and copies the login and schedule files,
+3. renames the old folder to `user_profile.pre-3.18-<date>` so IDrive's own migration (copy, then delete) never runs on it.
+
+The log shows `Settings moved to the IDrive 3.18 layout`. Then log in once: console → `cd /opt/IDriveForLinux/bin && ./idrive` → reconfigure the account, pick your **existing** backup location, and check the backup set. When backups run fine for a while, the `settings-before-3.18-*` archive and the `user_profile.pre-3.18-*` folder can be deleted.
+
+**Going back** to a 3.17 image: stop the container, unpack the saved settings in the Unraid terminal with `tar -xzf /mnt/user/appdata/idrive/settings-before-3.18-<date>.tar.gz -C /mnt/user/appdata/idrive` (this recreates `user_profile/`; job logs are not in the archive), set the Repository to an older dated tag, and start it. The 3.18 settings stay in `.config/`; starting a 3.18 image later moves the restored `user_profile/` over them again, keeping the replaced copy in `replaced-<date>/`.
+
+## 6. Migrating from the pre-2026 layout
 
 Older versions mapped only `user_profile`:
 `/mnt/user/appdata/idrive/user_profile` → `/opt/IDriveForLinux/idriveIt/user_profile`
@@ -140,7 +154,7 @@ Older versions mapped only `user_profile`:
 
 ---
 
-## 6. Building it yourself
+## 7. Building it yourself
 
 ```bash
 docker build -t idrive:local .
@@ -165,8 +179,9 @@ GHCR uses the built-in `GITHUB_TOKEN`; no secret needed. Make the GHCR package p
 
 | Symptom | Check |
 |---|---|
-| Backups stop after a container restart | Container log should show `Starting IDrive cron service`. In the console: `ps aux \| grep idrivecron` |
-| Notification says UNKNOWN | The run wrote no final log. Look in `appdata/idrive/user_profile/*/*/Backup/DefaultBackupSet/LOGS/` and the User Script log |
+| Backups stop after a container restart | Container log should show `Starting IDrive cron service`. In the console: `ps aux \| grep 'idrive --cron'` |
+| FAILED - log in again | IDrive wants the account configured again (often after an IDrive update). Console → `./idrive` → reconfigure, pick the existing backup location |
+| Notification says UNKNOWN | The run wrote no final log. Look in `appdata/idrive/.config/idrive/*/Backup/DefaultBackupSet/LOGS/` and the User Script log |
 | Two backups per night | IDrive's internal schedule is still on — disable it in `./idrive` |
 | Container marked unhealthy | IDrive scheduler isn't running; restart the container and check the log |
 
@@ -175,8 +190,9 @@ GHCR uses the built-in `GITHUB_TOKEN`; no secret needed. Make the GHCR package p
 - `Dockerfile` installs IDrive from `idrivedownloads.com` (always the current release) and keeps a clean copy of `idriveIt` to seed an empty appdata folder.
 - `entrypoint.sh` (run under `tini`):
   - copies any missing default files into the appdata volume without overwriting yours, and refreshes the IDrive transfer engine binaries to match the installed package
-  - links `/etc/idrivecrontab.json` (IDrive's scheduler file) to the appdata volume so schedules persist
-  - starts the IDrive cron service (`idrivecron --cron`), which starts the dashboard; restarts cron if it stops (gives up after 5 tries with an ERROR in the container log)
+  - links `/root/.config` to `.config` on the appdata volume, where IDrive 3.18 keeps the login, settings, schedule and logs, and leaves out a machine ID so the settings stay readable after the container is recreated
+  - moves settings from IDrive 3.17 and older to that layout once (see *Upgrading to IDrive 3.18*)
+  - starts the IDrive cron service (`idrive --cron`), which starts the dashboard; restarts cron if it stops (gives up after 5 tries with an ERROR in the container log)
 - `unraid/idrive.xml` — Unraid container template
 - `unraid/userscript-idrive-backup.sh` — nightly backup User Script
 
