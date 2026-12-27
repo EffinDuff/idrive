@@ -130,7 +130,7 @@ On the first start with 3.18 the container:
 
 The log shows `Settings moved to the IDrive 3.18 layout`. Then log in once: console → `cd /opt/IDriveForLinux/bin && ./idrive` → reconfigure the account, pick your **existing** backup location, and check the backup set. When backups run fine for a while, the `settings-before-3.18-*` archive and the `user_profile.pre-3.18-*` folder can be deleted.
 
-**Going back** to a 3.17 image: stop the container, rename `user_profile.pre-3.18-<date>` back to `user_profile`, set the Repository to an older dated tag, and start it. IDrive 3.18 settings stay in `.config/` and are used again when you return to 3.18.
+**Going back** to a 3.17 image: stop the container, unpack the saved settings in the Unraid terminal with `tar -xzf /mnt/user/appdata/idrive/settings-before-3.18-<date>.tar.gz -C /mnt/user/appdata/idrive` (this recreates `user_profile/`; job logs are not in the archive), set the Repository to an older dated tag, and start it. The 3.18 settings stay in `.config/`; starting a 3.18 image later moves the restored `user_profile/` over them again, keeping the replaced copy in `replaced-<date>/`.
 
 ## 6. Migrating from the pre-2026 layout
 
