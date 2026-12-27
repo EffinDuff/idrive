@@ -45,27 +45,58 @@ jobs:
             BUILD_DATE=${{ steps.vars.outputs.date }}
           tags: idrive:test
 
-      - name: Smoke test
+      - name: Smoke test (fresh volume)
         run: |
           set -x
           docker run --rm --entrypoint bash idrive:test -c '
             set -e
             . /etc/os-release; echo "OS: $PRETTY_NAME"
+            echo "IDrive: $(cat /opt/idrive-version)"
             test -x /opt/IDriveForLinux/bin/idrive
-            ls -la /opt/IDriveForLinux/idriveIt
             test -d /opt/idriveIt.defaults
-            cd /opt/IDriveForLinux/bin && ./idrive --about < /dev/null || true
-            grep "Build [0-9]" readme.txt | tail -1 || true'
+            test "$(readlink /root/.config)" = /opt/IDriveForLinux/idriveIt/.config
+            test ! -e /etc/machine-id
+            cd /opt/IDriveForLinux/bin && ./idrive --about < /dev/null || true'
           docker run -d --name idrive-test idrive:test
           sleep 15
           docker logs idrive-test
           docker logs idrive-test 2>&1 | grep -q "container starting"
           docker logs idrive-test 2>&1 | grep -q "No IDrive account configured yet"
-          docker exec idrive-test test -L /etc/idrivecrontab.json
-          docker exec idrive-test test -L /etc/idrivecron
-          docker exec idrive-test bash -c "pgrep -f 'idrivecron --cron' >/dev/null || ! compgen -G '/opt/IDriveForLinux/idriveIt/user_profile/*/*' >/dev/null"   # healthcheck passes
+          docker exec idrive-test test -d /opt/IDriveForLinux/idriveIt/.config/idrive
+          docker exec idrive-test test ! -e /etc/machine-id
+          docker exec idrive-test bash -c "pgrep -f -- 'idrive --cron' >/dev/null || ! /usr/local/bin/idrive-has-account"   # healthcheck passes
           docker stop -t 10 idrive-test
           docker logs idrive-test 2>&1 | grep -q "Stopping IDrive services"
+
+      - name: Upgrade test (IDrive 3.17 layout on the volume)
+        run: |
+          set -x
+          V=$RUNNER_TEMP/vol; A="$V/user_profile/root/test@example.com/Backup/DefaultBackupSet"
+          mkdir -p "$A/LOGS" "$V/user_profile/root/.trace" "$V/cache"
+          echo "/mnt/backup/" > "$A/BackupsetFile.txt"
+          echo "old log" > "$A/LOGS/1_Success_Manual"
+          echo "trace" > "$V/user_profile/root/.trace/traceLog.txt"
+          echo "test@example.com" > "$V/cache/idriveuser.txt"
+          echo "3.17.3" > "$V/cache/version"
+          echo "{}" > "$V/idrivecrontab.json"
+          docker run -d --name idrive-up -v "$V:/opt/IDriveForLinux/idriveIt" idrive:test
+          for i in $(seq 1 30); do docker logs idrive-up 2>&1 | grep -q "Settings moved" && break; sleep 5; done
+          docker logs idrive-up
+          docker logs idrive-up 2>&1 | grep -q "Settings moved"
+          sudo ls -la "$V" "$V/.config/idrive"
+          sudo test -f "$V/.config/idrive/test@example.com/Backup/DefaultBackupSet/BackupsetFile.txt"
+          sudo test -f "$V/.config/idrive/test@example.com/Backup/DefaultBackupSet/LOGS/1_Success_Manual"
+          sudo grep -q test@example.com "$V/.config/idrive/cache/idriveuser.txt"
+          sudo test -f "$V/.config/idrive/idrivecrontab.json"
+          sudo test ! -e "$V/user_profile"
+          sudo ls "$V" | grep -q '^user_profile.pre-3.18-'
+          sudo ls "$V" | grep -q '^settings-before-3.18-.*\.tar\.gz$'
+          docker stop -t 10 idrive-up
+          docker start idrive-up >/dev/null; sleep 10
+          docker logs --since 15s idrive-up > second-start.log 2>&1; cat second-start.log
+          grep -q "Existing IDrive account found" second-start.log
+          if grep -q "Found settings from IDrive 3.17" second-start.log; then echo "migration ran twice"; exit 1; fi
+          docker stop -t 10 idrive-up
 
       - name: Log in to Docker Hub
         if: env.PUBLISH == 'true'

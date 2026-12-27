@@ -10,17 +10,21 @@
 CONTAINER="iDrive"
 APPDATA="/mnt/user/appdata/idrive"     # host path mapped to /opt/IDriveForLinux/idriveIt
 
-NOTIFY=/usr/local/emhttp/webGui/scripts/notify
+# Unraid notification, filed under the event name "iDrive Backup"
+notify() { /usr/local/emhttp/webGui/scripts/notify -e "iDrive Backup" -i "$1" -s "$2" -d "$3"; }
 
-# Find the backup log folder automatically (user_profile/<linux user>/<idrive account>/...)
-LOGDIR=$(ls -d "$APPDATA"/user_profile/*/*/Backup/DefaultBackupSet/LOGS 2>/dev/null | head -1)
+# Find the backup log folder automatically:
+#   IDrive 3.18+:  .config/idrive/<account>/Backup/DefaultBackupSet/LOGS
+#   IDrive <=3.17: user_profile/root/<account>/Backup/DefaultBackupSet/LOGS
+LOGDIR=$(ls -d "$APPDATA"/.config/idrive/*/Backup/DefaultBackupSet/LOGS \
+               "$APPDATA"/user_profile/*/*/Backup/DefaultBackupSet/LOGS 2>/dev/null | head -1)
 if [ -z "$LOGDIR" ]; then
-    $NOTIFY -i alert -s "iDrive Backup FAILED" -d "No IDrive account/log folder found under $APPDATA"
+    notify alert "iDrive Backup FAILED" "No IDrive account/log folder found under $APPDATA"
     exit 1
 fi
 
 if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "true" ]; then
-    $NOTIFY -i alert -s "iDrive Backup FAILED" -d "Container $CONTAINER is not running"
+    notify alert "iDrive Backup FAILED" "Container $CONTAINER is not running"
     exit 1
 fi
 
@@ -33,10 +37,12 @@ docker exec -e TERM=dumb "$CONTAINER" /bin/bash -c "cd /opt/IDriveForLinux/bin &
 RC=${PIPESTATUS[0]}
 echo "$(date) idrive exited rc=$RC"
 
-# IDrive exits 0 even when the account is logged out, so check its output
-if grep -qi "account is not configured" "$OUT"; then
+# IDrive exits 0 even when it refuses to run (logged out, or needs a re-login after
+# an IDrive update), so check its output
+MSG=$(grep -iE "account is not configured|version mismatch|reconfigure your account|RMSH is empty|not logged in" "$OUT" | head -1)
+if [ -n "$MSG" ]; then
     rm -f "$OUT"
-    $NOTIFY -i alert -s "iDrive Backup FAILED" -d "IDrive account not configured - log in via ./idrive in the container console"
+    notify alert "iDrive Backup FAILED - log in again" "$MSG Open the iDrive container console and run: cd /opt/IDriveForLinux/bin && ./idrive"
     exit 1
 fi
 rm -f "$OUT"
@@ -47,11 +53,11 @@ LATEST=$(find "$LOGDIR" -newermt "@$START" -type f \
     | sort | tail -1)
 
 if [ -z "$LATEST" ]; then
-    $NOTIFY -i alert -s "iDrive Backup UNKNOWN" -d "No completed log found after run start (rc=$RC)"
+    notify alert "iDrive Backup UNKNOWN" "No completed log found after run start (rc=$RC)"
     exit 1
 elif [[ "$LATEST" == *_Success_* ]]; then
-    $NOTIFY -i normal -s "iDrive Backup" -d "Completed: $(basename "$LATEST")"
+    notify normal "iDrive Backup" "Completed: $(basename "$LATEST")"
 else
-    $NOTIFY -i alert -s "iDrive Backup FAILED" -d "$(basename "$LATEST") (rc=$RC)"
+    notify alert "iDrive Backup FAILED" "$(basename "$LATEST") (rc=$RC)"
     exit 1
 fi
